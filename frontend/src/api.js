@@ -337,6 +337,7 @@ export const api = {
   refreshReport: () => call('POST', '/api/admin/report/refresh'),
   // 그 그림을 그린 실제 파이썬 코드 (report/charts_v4.py 의 함수 하나)
   reportSource: fn => (USE_MOCK ? Promise.resolve({ code: '# 예시 데이터에서는 코드를 볼 수 없어요' }) : call('GET', '/api/report/source', { fn })),
+  reportNotebook: fn => (USE_MOCK ? Promise.resolve({ notebook: 'mock.ipynb', cells: [] }) : call('GET', '/api/report/notebook', { fn })),
   clearCache: () => (USE_MOCK ? Promise.resolve(null) : call('DELETE', '/api/admin/cache')),
 }
 export const isMock = USE_MOCK

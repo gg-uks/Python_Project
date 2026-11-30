@@ -7,7 +7,7 @@ import { makeZip, saveBlob } from '../zip'
 
 // matplotlib 보고서 차트 (back1 이 pandas + matplotlib 로 그린 PNG)
 export const REPORT_FOR = {
-  value: ['6_영양효율.png'], clusters: ['1_군집.png', '2_별점_재료비.png'], network: ['7_네트워크.png', '7_중심성.png'],
+  value: ['6_영양효율.png'], clusters: ['1_수요달력.png', '2_집밥물가.png'], network: ['7_네트워크.png', '7_중심성.png'],
   interest: ['5_트렌드.png', '5_트렌드_순위.png'], measure: ['8_신뢰도.png'],
 }
 
@@ -39,7 +39,7 @@ export function ReportView({ type }) {
   )
 }
 
-// ZIP 안 폴더 이름: '① 메뉴 군집' → '1_메뉴군집', '② 별점 × 재료비' → '2_별점x재료비'
+// ZIP 안 폴더 이름: '① 레시피 수요' → '1_레시피수요', '② 집밥 물가 지수' → '2_집밥물가지수'
 const folderOf = (label, i) => `${i + 1}_${label.replace(/^[①-⑳]\s*/, '').replace(/\s*×\s*/g, 'x').replace(/[\s/\\:*?"<>|]+/g, '')}`
 
 // 그림을 분석 번호(no — 6 · "5-1" 처럼 와서 '-' 앞만)로 묶음. 번호가 안 맞으면 INSIGHT_TABS 의 파일 목록으로. 어디에도 없는 그림은 '기타'
