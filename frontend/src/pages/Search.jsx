@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { api } from '../api'
 import { useApi, State, won } from '../components/ui'
-import { Thumb, RecipeRow, Pager, CompareCheck } from '../components/dn'
+import { Thumb, RecipeRow, Pager } from '../components/dn'
 
 const SIZE = 10
 
@@ -46,16 +46,12 @@ export default function Search() {
         <State loading={rec.loading} error={rec.error} empty={R && !R.items.length && '맞는 메뉴를 못 찾았어요. 다르게 말해 보세요.'}>
           <div className="dn-pcards">
             {R?.items.map(m => (
-              // 비교 체크는 링크 밖에 둠 (체크해도 메뉴 상세로 안 넘어가게) · 조건별 추천 결과(MenuRow)와 같은 비교함에 담김
-              <div key={m.menuId} className="dn-pcard-wrap">
-                <CompareCheck item={{ id: m.menuId, name: m.name }} />
-                <Link to={`/menus/${m.menuId}`} className="dn-pcard">
-                  <Thumb src={m.imageUrl} alt={m.name} />
-                  <small>{m.dishType}{m.cookMin ? ` · ${m.cookMin}분` : ''}{m.costPerServing ? ` · 1인분 ${won(m.costPerServing)}` : ''}</small>
-                  <b>{m.name}</b>
-                  <span className="sr-why">{m.reasons.slice(0, 2).join(' · ')}</span>
-                </Link>
-              </div>
+              <Link key={m.menuId} to={`/menus/${m.menuId}`} className="dn-pcard">
+                <Thumb src={m.imageUrl} alt={m.name} />
+                <small>{m.dishType}{m.cookMin ? ` · ${m.cookMin}분` : ''}{m.costPerServing ? ` · 1인분 ${won(m.costPerServing)}` : ''}</small>
+                <b>{m.name}</b>
+                <span className="sr-why">{m.reasons.slice(0, 2).join(' · ')}</span>
+              </Link>
             ))}
           </div>
         </State>
