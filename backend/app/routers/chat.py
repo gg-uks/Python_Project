@@ -43,6 +43,7 @@ SYSTEM = """너는 'OMM 도우미'야. OMM 은 만개의레시피 레시피, KAM
 - 시세를 말할 때는 기준 달(예: 2026-11)과 'KAMIS 소매가 기준'을 함께 말해.
 - 상황 · 기분 · 몸 상태 문장(속이 안 좋아, 비 와, 야식, 손님, 가볍게 …)은 situation_recommend 를 먼저 써.
   싼 재료 · 요즘 시세 · 유행 기준이거나 재료 조건이 분명하면 recommend_menus 를 써.
+- '먹은 거 기반으로', '내 입맛대로', '평소 먹던 거랑 비슷한' 추천은 similar_to_eaten 을 써. my_meals 는 먹은 기록 자체를 물을 때만.
 - 사용자가 싫다/빼 달라고 한 재료나 음식은 avoid 에 넣어.
 - '싸게', '가성비'면 mode=price, '요즘 유행'이면 mode=trend.
 - 도구 결과가 비면 조건을 줄여 한 번 더 찾아보고, 그래도 없으면 솔직히 없다고 해.
@@ -79,6 +80,8 @@ TOOLS = [{"functionDeclarations": [
      "parameters": {"type": "object", "properties": {"order": {"type": "string", "enum": ["rise", "fall"]}}}},
     {"name": "menu_info", "description": "메뉴의 1인분 영양(열량 · 단백질 · 나트륨) · 재료비 · 조리시간 · 대표 레시피. 비교할 때 여러 개.",
      "parameters": {"type": "object", "properties": {"names": {**STR_LIST, "description": "메뉴 이름 (예: 김치찌개, 된장찌개)"}}, "required": ["names"]}},
+    {"name": "similar_to_eaten", "description": "(로그인) 최근 먹은 기록과 비슷한 메뉴 추천. 먹은 메뉴와 재료 · 맛 · 요리 종류가 비슷한 메뉴를 먼저, 최근 3일 먹은 메뉴는 뺌. 추천 이유(어떤 먹은 메뉴와 비슷한지)를 줌. 기록이 없으면 인기 메뉴.",
+     "parameters": {"type": "object", "properties": {"days": {"type": "integer", "description": "볼 먹은 기록 기간 (일, 기본 30, 최대 180)"}}}},
     {"name": "my_meals", "description": "로그인한 사용자의 이번 주(또는 지난주) 먹은 기록 요약 · 최근 3일 먹은 메뉴",
      "parameters": {"type": "object", "properties": {"week": {"type": "string", "enum": ["this", "last"]}}}},
 ]}]
@@ -130,7 +133,8 @@ def run_tool(name: str, args: dict, conn, user) -> tuple[dict, list]:
             sit = row["cluster_id"] if row else None
         eaten = ",".join(str(i) for i in meals.recent_menus(user=user, conn=conn, days=3)["menuIds"]) if user else None
         res = insight.recommend(conn=conn, want=",".join(args.get("want") or []) or None, avoid=",".join(args.get("avoid") or []) or None,
-                                situation=sit, mode=args.get("mode") or "balance", sort="rec", limit=5, page=1, eaten=eaten or None)
+                                situation=sit, mode=args.get("mode") or "balance", sort="rec", limit=5, page=1, eaten=eaten or None,
+                                tags=None)      # 직접 부를 때는 Query 기본값이 안 풀려서 꼭 넘김 (11-27 · 빠지면 .split 오류)
         items = res["items"]
         data = {"priceMonth": res.get("priceMonth"), "total": res["total"], "menus": [
             {"name": m["name"], "dishType": m["dishType"], "cookMin": m["cookMin"], "rating": m["rating"],
@@ -190,6 +194,19 @@ def run_tool(name: str, args: dict, conn, user) -> tuple[dict, list]:
                           "sub": " · ".join(x for x in [d["dishType"], nu.get("kcal") and f'{float(nu["kcal"]):.0f} kcal'] if x)})
         return {"menus": out, "note": "영양은 식약처 메뉴 단위 1인분 값"}, cards
 
+    if name == "similar_to_eaten":       # 메인 화면 '비슷한 메뉴' 와 같은 함수 (GET /api/recommend/similar)
+        if not user:
+            return {"error": "로그인해야 먹은 기록으로 추천할 수 있어요"}, []
+        days = min(max(int(args.get("days") or 30), 1), 180)
+        res = recommend_text.similar_to_meals(user=user, conn=conn, days=days, excludeRecentDays=3, limit=5, engine="es")   # Query 기본값이 안 풀려서 인자를 다 넘김
+        items = res["items"]
+        data = {"title": res["title"], "basedOn": [b["name"] for b in res["basedOn"][:5] if b.get("name")], "tasteTags": res["tasteTags"][:5],
+                "menus": [{"name": m["name"], "dishType": m["dishType"], "cookMin": m["cookMin"], "costPerServing": m["costPerServing"],
+                           "reasons": m["reasons"], "similarTo": m["similar"]} for m in items]}
+        cards = [{"to": f'/menus/{m["menuId"]}', "img": m["imageUrl"], "title": m["name"],
+                  "sub": " · ".join(str(x) for x in [m["dishType"], m["cookMin"] and f'{m["cookMin"]}분', (m["reasons"] or [None])[0]] if x)} for m in items]
+        return data, cards
+
     if name == "my_meals":
         if not user:
             return {"error": "로그인해야 볼 수 있어요"}, []
@@ -219,16 +236,22 @@ def _gemini(contents: list, system: str) -> dict:
             "generationConfig": {"temperature": 0.4, "maxOutputTokens": 800}}
     req = urllib.request.Request(URL.format(model=MODEL), data=json.dumps(body, ensure_ascii=False).encode(),
                                  headers={"Content-Type": "application/json", "x-goog-api-key": API_KEY}, method="POST")
-    try:
-        with urllib.request.urlopen(req, timeout=25) as res:
-            return json.loads(res.read())
-    except urllib.error.HTTPError as e:
-        msg = e.read().decode(errors="replace")[:300]
-        log.warning("gemini %s: %s", e.code, msg)
-        raise HTTPException(429 if e.code == 429 else 502, "AI 사용량을 넘었어요. 잠시 뒤 다시 물어봐 주세요" if e.code == 429 else "AI 응답을 받지 못했어요")
-    except (urllib.error.URLError, TimeoutError) as e:
-        log.warning("gemini 연결 실패: %s", e)
-        raise HTTPException(502, "AI 서버에 연결하지 못했어요")
+    for attempt in (1, 2):      # Gemini 가 가끔 느리거나(25초+) 503 을 줌 → 한 번만 다시 (11-27)
+        try:
+            with urllib.request.urlopen(req, timeout=30) as res:
+                return json.loads(res.read())
+        except urllib.error.HTTPError as e:
+            msg = e.read().decode(errors="replace")[:300]
+            log.warning("gemini %s (시도 %d): %s", e.code, attempt, msg)
+            if e.code in (500, 503, 504) and attempt == 1:
+                time.sleep(1.5)
+                continue
+            raise HTTPException(429 if e.code == 429 else 502, "AI 사용량을 넘었어요. 잠시 뒤 다시 물어봐 주세요" if e.code == 429 else "AI 응답을 받지 못했어요")
+        except (urllib.error.URLError, TimeoutError) as e:
+            log.warning("gemini 연결 실패 (시도 %d): %s", attempt, e)
+            if attempt == 1:
+                continue
+            raise HTTPException(502, "AI 서버에 연결하지 못했어요")
 
 
 def _limit(who: str) -> None:
@@ -333,6 +356,8 @@ def _actions(used: list) -> list:
             return [["트렌드 더 보기", "/trends"]]
         if name == "ingredient_prices":
             return [["재료 시세 보기", "/explore"]]
+        if name == "similar_to_eaten":
+            return [["메뉴 추천 화면", "/"], ["먹은 기록 자세히", "/mypage?tab=meals"]]
         if name == "my_meals":
             return [["먹은 기록 자세히", "/mypage?tab=meals"]]
         if name == "menu_info":

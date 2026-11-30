@@ -58,7 +58,7 @@ def report_list():
 
 # 분석 번호 → 담당 파일 (report/analyses/). 팀원이 자기 파일을 고치면 화면 코드 칸도 바로 바뀜
 SOURCES = {"chart1": "a1_clusters", "chart2": "a2_rating_cost", "chart3": "a3_person", "chart4": "a4_taste",
-           "chart5": "a5_trend", "chart6": "a6_value", "chart7": "a7_network", "chart8": "a8_measure",
+           "chart5": "a5_trend", "chart6": "a6_value", "chart7": "a8_measure", "chart8": "a7_network",   # 2026-11-30 4팀: 화면 ⑦ = 계량 신뢰도, ⑧ = 재료 네트워크 (발표 순서)
            "chart9": "extra", "chart10": "extra", "chart11": "extra"}
 
 
@@ -91,3 +91,91 @@ def report_refresh(admin: AdminUser):
                          start_new_session=True)
     LOCK.write_text(str(p.pid))
     return {"started": True}
+
+# /opt/pipeline/api/app/routers/report.py 맨 아래에 추가
+
+NOTEBOOK_MAP = {
+    "chart1": ("1팀_①②.ipynb", "①", "②"),
+    "chart2": ("1팀_①②.ipynb", "②", None),
+    "chart3": ("2팀_③④.ipynb", "③", "④"),
+    "chart4": ("2팀_③④.ipynb", "④", None),
+    "chart5": ("3팀_⑤⑥.ipynb", "⑤", "⑥"),
+    "chart6": ("3팀_⑤⑥.ipynb", "⑥", None),
+    "chart7": ("4팀_⑦⑧.ipynb", "⑦", "⑧"),
+    "chart8": ("4팀_⑦⑧.ipynb", "⑧", None),
+}
+
+def _parse_outputs(outputs: list) -> list:
+    parsed = []
+    for out in outputs:
+        otype = out.get("output_type")
+        if otype == "stream":
+            parsed.append({"type": "text", "text": "".join(out.get("text", []))})
+        elif otype in ("display_data", "execute_result"):
+            data = out.get("data", {})
+            if "image/png" in data:
+                b64 = "".join(data["image/png"]) if isinstance(data["image/png"], list) else data["image/png"]
+                parsed.append({"type": "image", "data": f"data:image/png;base64,{b64.strip()}"})
+            elif "text/html" in data:
+                html = "".join(data["text/html"]) if isinstance(data["text/html"], list) else data["text/html"]
+                parsed.append({"type": "html", "html": html})
+            elif "text/plain" in data:
+                txt = "".join(data["text/plain"]) if isinstance(data["text/plain"], list) else data["text/plain"]
+                parsed.append({"type": "text", "text": txt})
+        elif otype == "error":
+            parsed.append({"type": "error", "text": f"{out.get('ename')}: {out.get('evalue')}"})
+    return parsed
+
+@router.get("/api/report/notebook", summary="백엔드 실제 .ipynb 노트북 셀 및 실행 결과 조회")
+def report_notebook(fn: str):
+    info = NOTEBOOK_MAP.get(fn)
+    if not info:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "노트북 매핑이 없어요")
+    nb_name, start_mark, end_mark = info
+    nb_path = REPORT_DIR / "notebooks" / nb_name
+    if not nb_path.exists():
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"{nb_name} 파일이 없어요")
+
+    nb = json.loads(nb_path.read_text(encoding="utf-8"))
+    raw_cells = nb.get("cells", [])
+
+    # 섹션 헤더(## ③ 등) 기준으로 해당 분석 탭의 셀만 추출 (헤더가 없으면 전체 반환)
+    has_sections = any(
+        c.get("cell_type") == "markdown" and f"## {start_mark}" in "".join(c.get("source", []))
+        for c in raw_cells
+    )
+
+    selected = []
+    if not has_sections:
+        selected = raw_cells
+    else:
+        collecting = False
+        for c in raw_cells:
+            src = "".join(c.get("source", []))
+            if c.get("cell_type") == "markdown":
+                if f"## {start_mark}" in src:
+                    collecting = True
+                elif end_mark and f"## {end_mark}" in src:
+                    break
+                elif src.strip() == "---" and collecting:
+                    break
+            if collecting:
+                selected.append(c)
+
+    cells = []
+    for c in selected:
+        src = "".join(c.get("source", [])).rstrip()
+        if not src:
+            continue
+        cells.append({
+            "type": c.get("cell_type"),
+            "execution_count": c.get("execution_count"),
+            "source": src,
+            "outputs": _parse_outputs(c.get("outputs", [])) if c.get("cell_type") == "code" else [],
+        })
+
+    return {"fn": fn, "notebook": f"report/notebooks/{nb_name}", "cells": cells}
+
+
+
+
